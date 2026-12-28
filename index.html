@@ -22,7 +22,7 @@ canvas{width:min(100vw,62.5vh);height:min(160vw,100vh);touch-action:none;display
 <script>
 const cv=document.getElementById('c'),g=cv.getContext('2d');
 const X0=220,SOL=520,T=32,DEP={x:62,y:470},GRAV=500;
-let niveau=1,score=0,tirs,cols,boule,vise,vent,etat='titre',eclats=[],record=0,son,secousse=0,flash=null;
+let niveau=1,score=0,tirs,cols,boule,vise,vent,etat='titre',eclats=[],record=0,son,secousse=0,flash=null,boss=null,bombes=[];
 try{record=+localStorage.getItem('cocoRecord')||0}catch(e){}
 
 function bip(f,d){try{son=son||new AudioContext();const o=son.createOscillator(),v=son.createGain();
@@ -30,9 +30,12 @@ o.type='triangle';o.frequency.value=f;v.gain.value=.12;v.gain.exponentialRampToV
 o.connect(v);v.connect(son.destination);o.start();o.stop(son.currentTime+d)}catch(e){}}
 
 function creer(){
-  cols=[];boule=null;vise=null;eclats=[];
+  cols=[];boule=null;vise=null;eclats=[];bombes=[];
+  const chef=niveau%5===0;
+  boss=chef?{x:348,y:SOL-32,pv:Math.min(2+niveau/5,6),max:Math.min(2+niveau/5,6),coup:0}:null;
   const h=Math.min(2+Math.floor(niveau/2),7);
   for(let c=0;c<5;c++){
+    if(chef&&c>2){cols.push([]);continue}
     const n=1+Math.floor(Math.random()*h);
     cols.push(Array.from({length:n},()=>{
       const pierre=Math.random()<Math.min(.08*niveau,.5);
@@ -40,8 +43,12 @@ function creer(){
     }));
   }
   const crabes=Math.min(1+Math.floor(niveau/3),4);
-  [0,1,2,3,4].sort(()=>Math.random()-.5).slice(0,crabes).forEach(c=>cols[c].push({t:'crabe',pv:1,dy:0}));
-  tirs=crabes+3;
+  const caisses=cols.flat();
+  caisses[Math.floor(Math.random()*caisses.length)].t='tnt';
+  cols[Math.floor(Math.random()*(chef?3:5))].forEach((b,i)=>{if(i===0&&niveau>2){b.t='tnt';b.pv=1}});
+  caisses.forEach(b=>{if(b.t==='tnt')b.pv=1});
+  (chef?[0,1,2]:[0,1,2,3,4]).sort(()=>Math.random()-.5).slice(0,crabes).forEach(c=>cols[c].push({t:'crabe',pv:1,dy:0}));
+  tirs=crabes+3+(boss?boss.max:0);
   vent=niveau<4?0:Math.round(Math.random()*60-30);
   etat='jeu';
 }
@@ -77,35 +84,47 @@ function exploser(x,y){
   secousse=.3;flash={x,y,vie:.25};
   cols.forEach((col,c)=>{
     for(let i=col.length-1;i>=0;i--){
-      const b=col[i],cx=X0+c*T+T/2,cy=SOL-i*T-T/2;
+      const b=col[i],cx=X0+c*T+T/2,cy=SOL-i*T-T/2-0;
       if(Math.hypot(cx-x,cy-y)<38){
         if(--b.pv<=0){
           col.splice(i,1);
           for(let j=i;j<col.length;j++)col[j].dy+=T;
           score+=b.t==='crabe'?100:10;
+          if(b.t==='tnt')bombes.push({x:cx,y:cy,delai:.15});
           for(let k=0;k<7;k++)eclats.push({x:cx,y:cy,vx:Math.random()*200-100,vy:-Math.random()*200,vie:.8,c:b.t==='crabe'?'#e4572e':b.t==='pierre'?'#999':'#b5773a'});
         }
       }
     }
   });
+  if(boss&&Math.hypot(boss.x-x,boss.y-y)<52){
+    boss.pv--;boss.coup=.3;score+=50;
+    if(boss.pv<=0){
+      for(let k=0;k<30;k++)eclats.push({x:boss.x,y:boss.y,vx:Math.random()*300-150,vy:-Math.random()*300,vie:1,c:k%2?'#e4572e':'#ffd34d'});
+      score+=500;boss=null;secousse=.6;
+    }
+  }
   bip(90,.35);
 }
 
 function maj(dt){
   secousse=Math.max(0,secousse-dt);if(flash)flash.vie-=dt;
+  if(boss)boss.coup=Math.max(0,boss.coup-dt);
+  bombes.forEach(m=>m.delai-=dt);
+  const pretes=bombes.filter(m=>m.delai<=0);bombes=bombes.filter(m=>m.delai>0);
+  pretes.forEach(m=>exploser(m.x,m.y));
   if(boule){
     for(let s=0;s<4&&boule;s++){
       const h=dt/4;boule.vx+=vent*h;boule.vy+=GRAV*h;boule.x+=boule.vx*h;boule.y+=boule.vy*h;
       const c=Math.floor((boule.x-X0)/T),i=Math.floor((SOL-boule.y)/T);
-      if((cols[c]&&i>=0&&i<cols[c].length)||(boule.y>SOL&&boule.x>X0-20)){exploser(boule.x,boule.y);boule=null}
+      if((boss&&Math.hypot(boss.x-boule.x,boss.y-boule.y)<42)||(cols[c]&&i>=0&&i<cols[c].length)||(boule.y>SOL&&boule.x>X0-20)){exploser(boule.x,boule.y);boule=null}
       else if(boule.x>420||boule.x<-20||boule.y>640)boule=null;
     }
   }
   cols&&cols.forEach(col=>col.forEach(b=>b.dy=Math.max(0,b.dy-250*dt)));
   eclats.forEach(p=>{p.vy+=GRAV*dt;p.x+=p.vx*dt;p.y+=p.vy*dt;p.vie-=dt});
   eclats=eclats.filter(p=>p.vie>0);
-  if(etat==='jeu'&&!boule&&!eclats.length){
-    if(!cols.some(c=>c.some(b=>b.t==='crabe'))){
+  if(etat==='jeu'&&!boule&&!eclats.length&&!bombes.length){
+    if(!boss&&!cols.some(c=>c.some(b=>b.t==='crabe'))){
       etat='gagne';score+=tirs*50;bip(660,.5);
       if(score>record){record=score;try{localStorage.setItem('cocoRecord',record)}catch(e){}}
     }else if(tirs===0){etat='perdu';bip(120,.7)}
@@ -169,7 +188,24 @@ function crabe(x,y,t){
   for(const s of[-1,1]){rond(x+16+s*5,y+14,4.5,'#fff');rond(x+16+s*5-1,y+14,2.2,'#111')}
   trait('#7a1f0c',1.5,[[x+12,y+25],[x+16,y+28],[x+20,y+25]]);
 }
+function geant(t){
+  g.save();g.translate(boss.x,boss.y);
+  if(boss.coup>0)g.translate(Math.sin(t*60)*4,0);
+  g.scale(2.5,2.5);crabe(-16,-20,t);g.restore();
+  const x=boss.x,y=boss.y-48;
+  g.fillStyle='#ffd34d';g.beginPath();
+  [[-18,0],[-18,-18],[-9,-9],[0,-22],[9,-9],[18,-18],[18,0]].forEach(([a,b],i)=>i?g.lineTo(x+a,y+b):g.moveTo(x+a,y+b));g.fill();
+  g.fillStyle='#0b3d5c';g.fillRect(x-31,y+4,62,9);
+  g.fillStyle='#ff5a47';g.fillRect(x-29,y+6,58*boss.pv/boss.max,5);
+}
 function bloc(b,x,y){
+  if(b.t==='tnt'){
+    g.fillStyle=degrade(y,y+T,'#ff5a47','#a81f12');g.beginPath();g.roundRect(x+1,y+1,T-2,T-2,4);g.fill();
+    g.strokeStyle='#6d1208';g.lineWidth=2;g.stroke();
+    g.fillStyle='#ffe9a8';g.fillRect(x+2,y+11,T-4,12);
+    g.fillStyle='#6d1208';g.font='900 11px sans-serif';g.textAlign='center';g.fillText('TNT',x+16,y+21);
+    return;
+  }
   g.fillStyle=b.t==='bois'?degrade(y,y+T,'#d79a55','#9a5f2a'):degrade(y,y+T,'#c3ccd4','#6f7d8a');
   g.beginPath();g.roundRect(x+1,y+1,T-2,T-2,4);g.fill();
   g.strokeStyle=b.t==='bois'?'#6e3f18':'#4d5964';g.lineWidth=2;g.stroke();
@@ -198,6 +234,7 @@ function dessiner(){
     const x=X0+c*T,y=SOL-(i+1)*T-b.dy;
     b.t==='crabe'?crabe(x,y,t):bloc(b,x,y);
   }));
+  if(boss)geant(t);
   if(vise){
     let x=DEP.x,y=DEP.y,vx=v.x,vy=v.y;
     for(let k=0;k<10;k++){for(let s=0;s<3;s++){vx+=vent*.02;vy+=GRAV*.02;x+=vx*.02;y+=vy*.02}rond(x,y,4.5-k*.25,'#0b3d5c');rond(x,y,3-k*.2,'#fff')}
@@ -220,7 +257,8 @@ function dessiner(){
   }
   g.fillStyle='#0b3d5caa';g.beginPath();g.roundRect(8,10,384,62,16);g.fill();
   txt('Niveau '+niveau,66,36,20);txt('Score '+score,200,36,20,'#ffd34d');txt('Record '+record,200,62,14);
-  for(let k=0;k<tirs;k++)coco(378-k*17,30,0);
+  if(tirs>5){coco(338,30,0);txt('× '+tirs,368,37,19)}else for(let k=0;k<tirs;k++)coco(378-k*17,30,0);
+  if(boss)txt('CRABE GÉANT !',200,126,22,'#ff7a59');
   if(vent)txt('Vent '+(vent>0?'→ ':'← ')+Math.abs(vent),200,96,16);
   if(etat==='gagne'||etat==='perdu'){
     g.fillStyle='#0b3d5cdd';g.beginPath();g.roundRect(30,200,340,150,22);g.fill();
